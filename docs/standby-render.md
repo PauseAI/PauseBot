@@ -16,7 +16,7 @@ You need:
 - A Render account in PauseAI's workspace, allowed to create Blueprints.
 - Access to the B2 backups and the age identity that decrypts them (see the backup-image README).
 - `psql`, `pg_restore` 18 and `age` on a trusted machine. Dumps hold the 30-day message log, so members' messages: restore from a trusted machine, not a checkout an AI agent can read, and delete the dump and the age identity file afterwards.
-- For a rehearsal with a running bot (step 4): a dedicated Discord application for rehearsals, never production's. In the Discord developer portal, turn off **Public Bot** (Bot) and user install (Installation), so nobody else can add it, and turn on **Server Members Intent** and **Message Content Intent** (Bot > Privileged Gateway Intents). The bot requests both: without them the gateway connection fails with `PrivilegedIntentsRequired` and the bot exits, after its web server has started and the schema has been applied. Install it only in a private test server with test accounts, or in no server at all. With `DEVELOPER_MODE=true` the bot treats every server except PauseAI's as a test server, so a dev bot that sits in some other real server would DM people and change roles there.
+- For a rehearsal with a running bot (step 4): a dedicated Discord application for rehearsals, never production's. In the Discord developer portal, set **Installation > Install Link** to None and turn off user install, then turn off **Public Bot** (Bot), so nobody else can add it (to add it to a private test server, use an OAuth2 URL from the application's owner), and turn on **Server Members Intent** and **Message Content Intent** (Bot > Privileged Gateway Intents). The bot requests both: without them the gateway connection fails with `PrivilegedIntentsRequired` and the bot exits, after its web server has started and the schema has been applied. Install it only in a private test server with test accounts, or in no server at all. With `DEVELOPER_MODE=true` the bot treats every server except PauseAI's as a test server, so a dev bot that sits in some other real server would DM people and change roles there.
 - For a real failover: the production values from Psono, and Jakub to change the webhook URL in CiviCRM.
 
 ## Rehearsal
@@ -64,7 +64,7 @@ The rehearsal proves the standby works: that the Blueprint builds and starts, an
      UNION ALL SELECT 'log_posts', count(*) FROM log_posts;"
    ```
 
-   If Railway's Postgres is reachable, run the same query there (`railway connect Postgres` with the Railway CLI; it's production, so run only this `SELECT`) and expect only the small difference since the dump (`discord_members` a few rows at most, `message_log` up to a day of messages). If it isn't, the restore finishing without errors and the freshness check below are the proof. An empty `discord_members` or `message_log` means a wrong dump or a failed restore; the other tables can legitimately be empty.
+   If Railway's Postgres is reachable, run the same query there (`railway connect Postgres` with the Railway CLI; it's production, so run only this `SELECT`) and expect only the difference since the dump: with last night's dump, `discord_members` a few rows at most and `message_log` up to a day of messages; with an older dump, more. If it isn't, the restore finishing without errors and the freshness check below are the proof. An empty `discord_members` or `message_log` means a wrong dump or a failed restore; the other tables can legitimately be empty.
 
    Then check the dump is fresh: the newest logged message and the newest server snapshot, in UTC.
 
@@ -86,8 +86,8 @@ The rehearsal proves the standby works: that the Blueprint builds and starts, an
 
 6. **Tear down.** The workspace holds other live services, so delete exactly these and nothing else. In the Dashboard:
    1. Disconnect the Blueprint first (the Blueprint's page > Settings > Disconnect Blueprint), so nothing syncs or recreates its resources; disconnecting keeps the service and database. If the page only offers Delete Blueprint, read its confirmation: it may also delete this Blueprint's own service and database, which is fine here.
-   2. Delete the `pausebot` web service (its Settings > Delete Web Service).
-   3. Delete the `pausebot-db` database (Delete Database, at the bottom of its Info page or under Settings).
+   2. If the `pausebot` web service is still there, delete it (its Settings > Delete Web Service).
+   3. If the `pausebot-db` database is still there, delete it (Delete Database, at the bottom of its Info page or under Settings).
    4. Check both are gone from the Dashboard.
 
    On your machine, `unset RENDER_EXTERNAL_URL` and close the shell, since it held the database password. Close the shell `fetch.py` ran in too, since it held the B2 read key. Delete the downloaded dump and the age identity file. If you used a dev token, reset it in the developer portal, since it was pasted into Render.
@@ -109,7 +109,7 @@ Only when Railway is down, or PauseBot on Railway can't run, and it isn't coming
 
 1. **Create from the Blueprint** as in the rehearsal's step 1, including turning off Auto Sync. Leave `DISCORD_TOKEN` empty for now. Fill in the rest from Psono, with the values Railway's `PauseBot` service had: `WEBHOOK_SECRET` and `STATS_SECRET` (the same values, so CiviCRM and the onboarding dashboard need only the new URL), `CIVICRM_URL`, `CIVICRM_API_KEY`, `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`, `MESSAGE_LOG_CHANNEL_ID`, `MESSAGE_LOG_IGNORE_IDS`. Leave `DEVELOPER_MODE` empty. Set every one Railway has: without `CF_ACCESS_*` the CRM calls are refused and members never link, and with `MESSAGE_LOG_CHANNEL_ID` but no `MESSAGE_LOG_IGNORE_IDS`, edits in staff channels get posted to #logs.
 
-2. **Restore the newest dump** as in the rehearsal's step 2, and **check it** as in step 3, ending with removing your IP from the allow list. If Railway can't be reached for the counts, compare the members still in the server, `SELECT count(*) FROM discord_members WHERE left_at IS NULL`, with the PauseAI server's member count (Server Settings > Members): `discord_members` keeps a row for everyone who left. Note the dump's time: everything after it is lost.
+2. **Restore the newest dump** as in the rehearsal's step 2, and **check it** as in step 3. If Railway can't be reached for the counts, also compare the members still in the server, `SELECT count(*) FROM discord_members WHERE joined_at IS NOT NULL AND left_at IS NULL`, with the PauseAI server's member count (Server Settings > Members): `discord_members` keeps a row for everyone who left. Then remove your IP from the allow list. Note the dump's time: everything after it is lost.
 
 3. **Make sure the Railway bot can't run.** Either:
    - Confirm it's down: the bot shows as offline in the PauseAI server's member list, Railway's `PauseBot` service is stopped, crashed or unreachable, and its health page doesn't answer. If Railway might come back on its own, don't rely on this: use the next option.
@@ -128,7 +128,7 @@ Only when Railway is down, or PauseBot on Railway can't run, and it isn't coming
 **Moving back to Railway** is the same in reverse:
 
 1. Suspend the Render service, and check the bot shows offline in Discord.
-2. Add your IP to `pausebot-db`'s allow list and set `RENDER_EXTERNAL_URL`, as in the rehearsal's step 2.1, and dump Render's database. Restore it into an empty database on Railway: Railway's Postgres still holds the data from before the outage, so either drop and recreate the `public` schema first, or restore with `pg_restore --clean --if-exists`. Check the row counts against Render's, as in the rehearsal's step 3. Once they match, remove your IP from the allow list, `unset RENDER_EXTERNAL_URL`, close the shell, and delete the dump file.
+2. Add your IP to `pausebot-db`'s allow list and set `RENDER_EXTERNAL_URL`, as in the rehearsal's step 2.1, and dump Render's database. Restore it into an empty database on Railway: Railway's Postgres still holds the data from before the outage, so either drop and recreate the `public` schema first, or restore with `pg_restore --clean --if-exists`. Check the row counts against Render's, as in the rehearsal's step 3. When the counts match, or if any of this fails, remove your IP from the allow list, `unset RENDER_EXTERNAL_URL` and close the shell. Keep the dump file until the restore on Railway is verified, then delete it.
 3. Set the current token from Psono in Railway's `DISCORD_TOKEN` (if it was reset) and start the Railway bot. Check its logs and health page.
 4. Point CiviCRM and the onboarding dashboard back at Railway.
 5. Once Railway has run for a day, delete the Render resources as in the rehearsal's step 6: disconnecting the Blueprint first, then exactly `pausebot` and `pausebot-db`, nothing else in the workspace, and check both are gone.
