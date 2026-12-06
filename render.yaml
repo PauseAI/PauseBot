@@ -91,6 +91,6 @@ databases:
     databaseName: pausebot
     # No connections from outside Render. To restore a dump, add your own IP in the
     # Dashboard (the database's page > Networking, or Access Control) for the restore
-    # and its checks, then remove it. A Blueprint sync resets this, so the runbook turns
+    # and its checks, then remove it. A Blueprint sync resets this, so the rehearsal turns
     # off Auto Sync.
     ipAllowList: []
