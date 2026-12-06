@@ -11,10 +11,10 @@
 #   without inbound HTTP traffic, and the bot's own outgoing Discord connection doesn't
 #   count, so a free bot would go offline within the hour. Free also can't have a disk
 #   (see below). `starter` (0.5 CPU, 512 MB) is the cheapest paid plan, about $7/month.
-# - The database must be paid for anything longer than a rehearsal: a free Render
-#   Postgres is deleted 30 days after it's created (after a 14-day grace period).
-#   `basic-256mb` is the cheapest paid plan, about $6/month. Free is fine for a
-#   rehearsal you tear down the same day, if you change `plan` to `free` and remove `diskSizeGB` before creating it.
+# - The database must be paid: a free Render Postgres is limited to 1 GB, one per
+#   workspace, and is deleted 30 days after it's created (after a 14-day grace period).
+#   `basic-256mb` is the cheapest paid plan, about $6/month. Rehearsals use it too, so
+#   they test this file as a failover would use it.
 # - The web service's 1 GB disk is about $0.25/month; the database's storage is
 #   billed per GB on top of its plan.
 # As a cold standby, none of this exists between rehearsals, so it costs nothing then.
@@ -90,5 +90,7 @@ databases:
     postgresMajorVersion: "18"
     databaseName: pausebot
     # No connections from outside Render. To restore a dump, add your own IP in the
-    # Dashboard (database > Networking) for the restore, then remove it.
+    # Dashboard (the database's page > Networking, or Access Control) for the restore
+    # and its checks, then remove it. A Blueprint sync resets this, so the runbook turns
+    # off Auto Sync.
     ipAllowList: []
