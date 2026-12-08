@@ -14,8 +14,11 @@ C'est là-bas que ça se passe pour agir en France. Tu peux bien sûr rester sur
 Welcome {user}! PauseAI France is run by Pause IA, which has its own Discord server: https://discord.gg/vyXGd7AeGc
 That's the place to get involved in France. You're still very welcome here too!"""
 
-US_DM = """Our US partner organization, People for a Pause, runs local groups and protests. Join them to get involved in the US: [peopleforapause.net/join](https://peopleforapause.net/join)
-You're still very welcome here too!"""
+US_DM = """We'd like to introduce you to our friends at People for a Pause, PauseAI Global's US partner organization. They're volunteers from all walks of life and from all over America, working to stop the race to superintelligent AI. They organize in local groups, hold protests, and go to town halls and debates to press candidates and elected officials for a pause.
+
+They would love to welcome you. Join them at [peopleforapause.net/join](https://peopleforapause.net/join), and check out their events here: [luma.com/pfp](https://luma.com/pfp).
+
+You're still very welcome here too! Other members from the US introduce themselves and share events in <#1102957190005923873>."""
 
 # Only the exceptions, keyed by role name. Anything left out comes from the role name and its ISO code:
 # - "name": what posts and DMs call the country, when not the role name

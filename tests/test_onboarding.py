@@ -171,6 +171,8 @@ def test_us_gets_general_welcome_then_people_for_a_pause_dm():
     assert general == main.GENERAL_DM.format(user="pat")
     assert us_dm == "Getting involved in the US 🇺🇸:\n\n" + countries.US_DM.format(user="pat")
     assert "(https://peopleforapause.net/join)" in us_dm
+    # Names PauseAI Global in full, so the DM can't read as coming from PauseAI US
+    assert "PauseAI Global's US partner organization" in us_dm
 
 
 def test_us_dm_heading_does_not_read_as_pauseai_us():
