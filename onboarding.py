@@ -152,6 +152,10 @@ DISCORD_MESSAGE_LIMIT = 2000
 
 
 def country_dm_prefix(info):
+    """The heading of a country's own DM: its "dmHeading" if it has one, else one made from its
+    name and flag."""
+    if info.get("dmHeading"):
+        return info["dmHeading"]
     return f"Welcome to PauseAI in {info['name']} {info.get('flag', '')}".rstrip() + ":"
 
 
@@ -166,7 +170,7 @@ def welcome_dms(country_infos, general_msg, user, skip_paragraph=None):
     """The welcome DMs to send a member who picked these countries (infos, see countries.info), in order.
 
     Always the general welcome first, then one DM per picked country that has its own "msg",
-    each headed with that country's name and flag. skip_paragraph, if given, is left out of the
+    each under its heading (see country_dm_prefix). skip_paragraph, if given, is left out of the
     general welcome along with the blank line after it.
     """
     if skip_paragraph:
@@ -175,8 +179,8 @@ def welcome_dms(country_infos, general_msg, user, skip_paragraph=None):
 
 
 def country_dms(country_infos, user):
-    """One DM per country (info, see countries.info) that has its own "msg", in order, each headed with
-    that country's name and flag. On its own, this is what an existing member adding a country
+    """One DM per country (info, see countries.info) that has its own "msg", in order, each under its
+    heading (see country_dm_prefix). On its own, this is what an existing member adding a country
     is sent: no general welcome."""
     return [f"{country_dm_prefix(info)}\n\n{info['msg'].format(user=user)}"
             for info in country_infos if info.get("msg")]
