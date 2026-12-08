@@ -39,7 +39,8 @@ def test_france_keeps_its_own_dm_and_no_ping():
 
 def test_us_has_its_own_dm_and_still_pings():
     us = countries.info_for_name("United States")
-    assert us == {"name": "US", "flag": "🇺🇸", "msg": countries.US_DM}
+    assert us == {"name": "US", "flag": "🇺🇸", "msg": countries.US_DM,
+                  "dmHeading": "Getting involved in the US 🇺🇸:"}
 
 
 @pytest.mark.parametrize("name", ["California", "Chapter Greeter", "National Leader", "Wants to volunteer",

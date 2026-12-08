@@ -169,8 +169,20 @@ def test_france_dm_sent_whatever_order_alongside_uk():
 def test_us_gets_general_welcome_then_people_for_a_pause_dm():
     general, us_dm = dms(US)
     assert general == main.GENERAL_DM.format(user="pat")
-    assert us_dm.startswith("Welcome to PauseAI in US 🇺🇸:\n\nOur US partner organization, People for a Pause,")
+    assert us_dm == "Getting involved in the US 🇺🇸:\n\n" + countries.US_DM.format(user="pat")
     assert "(https://peopleforapause.net/join)" in us_dm
+
+
+def test_us_dm_heading_does_not_read_as_pauseai_us():
+    # "Welcome to PauseAI in US" would read as PauseAI US, a separate organization
+    heading = onboarding.country_dm_prefix(US)
+    assert "PauseAI in" not in heading and "PauseAI US" not in heading
+
+
+def test_a_dm_heading_replaces_the_generated_one():
+    a = {"name": "A", "flag": "🇦🇦", "msg": "hi {user} from A"}
+    assert onboarding.country_dm_prefix(a) == "Welcome to PauseAI in A 🇦🇦:"
+    assert dms({**a, "dmHeading": "Over in A:"})[1] == "Over in A:\n\nhi pat from A"
 
 
 def test_us_still_pings_its_greeters():
