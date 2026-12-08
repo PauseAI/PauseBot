@@ -27,13 +27,19 @@ BEFORE = {
 def test_previously_listed_countries_keep_their_name_and_flag(role_name):
     info = countries.info_for_name(role_name)
     assert (info["name"], info["flag"]) == BEFORE[role_name]
-    # Only France has its own DM or skips the ping
-    assert bool(info["msg"]) == info.get("noPing", False) == (role_name == "France")
+    # Only France and the US have their own DM, and only France skips the ping
+    assert bool(info["msg"]) == (role_name in ("France", "United States"))
+    assert info.get("noPing", False) == (role_name == "France")
 
 
 def test_france_keeps_its_own_dm_and_no_ping():
     france = countries.info_for_name("France")
     assert france == {"name": "France", "flag": "🇫🇷", "msg": countries.FRANCE_DM, "noPing": True}
+
+
+def test_us_has_its_own_dm_and_still_pings():
+    us = countries.info_for_name("United States")
+    assert us == {"name": "US", "flag": "🇺🇸", "msg": countries.US_DM}
 
 
 @pytest.mark.parametrize("name", ["California", "Chapter Greeter", "National Leader", "Wants to volunteer",

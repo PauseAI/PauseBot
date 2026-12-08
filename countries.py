@@ -14,6 +14,9 @@ C'est là-bas que ça se passe pour agir en France. Tu peux bien sûr rester sur
 Welcome {user}! PauseAI France is run by Pause IA, which has its own Discord server: https://discord.gg/vyXGd7AeGc
 That's the place to get involved in France. You're still very welcome here too!"""
 
+US_DM = """Our US partner organization, People for a Pause, runs local groups and protests. Join them to get involved in the US: [peopleforapause.net/join](https://peopleforapause.net/join)
+You're still very welcome here too!"""
+
 # Only the exceptions, keyed by role name. Anything left out comes from the role name and its ISO code:
 # - "name": what posts and DMs call the country, when not the role name
 # - "msg": the country's own welcome DM, sent after the general one ({user} is the member's name)
@@ -21,7 +24,8 @@ That's the place to get involved in France. You're still very welcome here too!"
 # - "flag": the flag emoji, when the ISO code has none ("" for no flag)
 OVERRIDES = {
     "United Kingdom": {"name": "UK"},
-    "United States": {"name": "US"},
+    # US members also get a DM pointing to People for a Pause, PauseAI's US partner organization
+    "United States": {"name": "US", "msg": US_DM},
     # France is run by Pause IA on its own Discord, so new members are pointed there instead of pinging anyone
     "France": {"msg": FRANCE_DM, "noPing": True},
     # XK is a user-assigned code, so there's no flag emoji for it
