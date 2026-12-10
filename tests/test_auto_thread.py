@@ -102,13 +102,16 @@ class FakeForumChannel(discord.ForumChannel):
 
 
 class FakeThread:
-    def __init__(self, thread_id, channel=None, archived=False, locked=False, starter=None):
+    def __init__(self, thread_id, channel=None, archived=False, locked=False, starter=None,
+                 owner_bot=True):
         self.id = thread_id
         self.parent = channel or FakeChannel()
         self.parent_id = self.parent.id
         self.locked = locked
         self.archived = archived
         self.starter_message = starter  # the cache's copy of the message it was started from
+        # In Discord the owner is whoever started the thread, which for auto-threading is a bot
+        self.owner = types.SimpleNamespace(bot=owner_bot)
         self.locks = []  # every locked flag set here, in order
         self.sent = []   # the posts the bot sent here
         self.deleted = False  # a thread goes with the message it was started from
@@ -332,6 +335,14 @@ async def test_a_thread_on_a_message_forwarded_from_another_channel_is_left_alon
     message.reference.channel_id = ELSEWHERE
     await auto_thread.handle_new_thread(thread)
     assert thread.locks == [] and message.deleted == []
+
+
+async def test_a_thread_a_member_started_on_an_old_reply_is_left_alone(opt_out):
+    target_thread = FakeThread(TARGET)
+    message, thread, _ = setup(threads=[target_thread])
+    thread.owner = types.SimpleNamespace(bot=False)  # a member's own thread, not an auto-threading bot's
+    await auto_thread.handle_new_thread(thread)
+    assert thread.locks == [] and target_thread.parent.created == [] and message.deleted == []
 
 
 async def test_a_forum_post_is_left_alone(opt_out):

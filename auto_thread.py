@@ -74,10 +74,21 @@ async def handle_new_thread(thread):
     # A forum post is a thread from the start, and its message is in it rather than in the channel
     if thread.parent is None or isinstance(thread.parent, discord.ForumChannel):
         return
+    # A thread a member starts on an old reply is their own doing: nothing should move out of it
+    if not created_by_bot(thread):
+        return
     message = thread.starter_message or await starter_message(thread)
     if message is None or not should_move(message):
         return
     await move_reply(message, thread)
+
+
+def created_by_bot(thread):
+    """Whether a bot made the thread, as one that auto-threads a channel does. That is where the reply it
+    threads belongs: a member's own thread on that reply says nothing about auto-threading. An owner the
+    cache doesn't know (a webhook's, say) counts as no bot's, so nothing moves."""
+    owner = thread.owner
+    return bool(owner and owner.bot)
 
 
 async def starter_message(thread):
