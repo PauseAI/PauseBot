@@ -1,0 +1,235 @@
+"""Auto-threading replies: where Needle (needle.gg) gives every message a thread of its own, a reply belongs
+in the thread of the message it replies to rather than in a thread of its own.
+
+Nothing is configured and nothing is polled: Needle starting a thread on a message is the event, and a
+thread on a reply is what makes the bot act. The thread it belongs in is the one the message it replies
+to already has, which is what tells the bot a channel auto-threads at all.
+
+Discord has no way to move a message, so the reply is posted in the thread it belongs in and then
+deleted, which takes the thread Needle made for it along with it. A webhook posts the copy under the
+member's own name and picture, so it reads like the message the member wrote.
+
+Before the move, that thread is locked, so nobody starts writing there, and a button gives the reply's
+author OPT_OUT_SECONDS to keep the reply in the channel instead.
+
+A thread's ID is the ID of the message it was started from, so the bot finds a message's thread by
+looking up its ID (see discord.Thread.starter_message).
+"""
+import asyncio
+
+import discord
+
+# How long the reply's own thread stays locked while its author can still keep the reply in the channel
+OPT_OUT_SECONDS = 10
+
+LOCK_REASON = "Auto-threading: moving the reply into the thread of the message it replies to"
+UNARCHIVE_REASON = "Auto-threading: moving a reply into this thread"
+WEBHOOK_REASON = "Auto-threading: posting moved replies as their authors' own messages"
+WEBHOOK_NAME = "PauseBot auto-threading"
+KEEP_BUTTON = "Keep it here"
+PROMPT = ("**Moving your reply into the thread of the message you replied to in {seconds} seconds.** "
+          "Press the button to leave it here in {channel} instead.")
+KEPT = "Okay, leaving it here."
+UNABLE = "Sorry, I couldn't move this reply ({reason}), so it stays here."
+DUPLICATED = ("Sorry, I moved this reply but couldn't delete it from {channel}, so it's in both places "
+              "now.")
+
+# The webhook the bot posts with in each channel it has moved a reply in, by parent channel ID, and a lock
+# per channel so two moves at once don't make two of them
+_webhooks = {}
+_webhook_locks = {}
+
+
+def should_move(message):
+    """Whether message is a reply from a member, so it belongs in the thread of the message it replies to.
+    Whether that one has a thread takes looking it up: see move_reply."""
+    reference = message.reference
+    if message.guild is None or message.author.bot or reference is None:
+        return False
+    if reference.message_id is None:
+        return False
+    # A reply sits in the channel of the message it replies to; a forward of one elsewhere is left be
+    return reference.channel_id in (None, message.channel.id)
+
+
+async def handle_new_thread_safely(thread):
+    """Moves the reply a newly started thread was made from, if that's what it is. A failure is printed
+    rather than raised, so it can't go unnoticed in the event's background task."""
+    try:
+        await handle_new_thread(thread)
+    except Exception as e:
+        print(f"Error moving the reply new thread {thread.id} was started on: {e!r}")
+
+
+async def handle_new_thread(thread):
+    """Moves the reply a newly started thread was made from into the thread of the message it replies to,
+    after giving its author a moment to keep it in the channel. Most new threads are nothing to do with
+    this: posts in forums, threads a member started, and every message in a channel Needle doesn't thread
+    all leave the bot doing nothing."""
+    # A forum post is a thread from the start, and its message is in it rather than in the channel
+    if thread.parent is None or isinstance(thread.parent, discord.ForumChannel):
+        return
+    message = thread.starter_message or await starter_message(thread)
+    if message is None or not should_move(message):
+        return
+    await move_reply(message, thread)
+
+
+async def starter_message(thread):
+    """The message the thread was started from, from Discord when the cache hasn't got it."""
+    try:
+        return await thread.parent.fetch_message(thread.id)
+    except discord.NotFound:
+        return None
+    except Exception as e:
+        print(f"Couldn't look up the message thread {thread.id} was started from: {e!r}")
+        return None
+
+
+async def move_reply(message, thread):
+    """Moves message out of its own thread and into the thread of the message it replies to, where it
+    belongs."""
+    # Nowhere to move it to: the message it replies to has no thread (posted before auto-threading was on,
+    # or by a bot), so the reply stays in the channel
+    target = await thread_of(message.guild, message.reference.message_id)
+    if target is None or target.id == thread.id:
+        return
+    if thread.locked:
+        # Someone else's lock, such as a moderator's: their call stands, so the reply stays
+        return
+    try:
+        await thread.edit(locked=True, reason=LOCK_REASON)
+    except Exception as e:
+        print(f"Couldn't lock thread {thread.id}, so its reply stays in the channel: {e!r}")
+        return
+    try:
+        view = KeepView(message.author.id)
+        prompt = await thread.send(
+            PROMPT.format(seconds=OPT_OUT_SECONDS, channel=message.channel.mention), view=view)
+        await view.wait()
+        if view.kept:
+            return
+        await move(message, target, prompt)
+    finally:
+        # Nothing about the lock is saved, so a restart in the middle leaves the thread locked
+        await unlock(thread)
+
+
+async def move(message, target, prompt):
+    """Posts the reply in target, then deletes it. A failure leaves the reply in the channel and says why
+    in prompt, which goes with its thread once the reply moves."""
+    try:
+        if target.archived:
+            await target.edit(archived=False, reason=UNARCHIVE_REASON)  # so it takes the copy
+        try:
+            await send_copy(target, message)
+        except discord.NotFound:
+            # The webhook it was posted with is gone, so another takes its place, and one more try
+            _webhooks.pop(target.parent_id, None)
+            await send_copy(target, message)
+    except Exception as e:
+        print(f"Error copying reply {message.id} into thread {target.id}: {e!r}")
+        await edit_prompt(prompt, UNABLE.format(reason="its thread didn't take the copy"))
+        return
+    try:
+        await message.delete()
+    except discord.NotFound:
+        return  # someone deleted it already, along with the thread Needle made for it
+    except Exception as e:
+        print(f"Error deleting reply {message.id} after copying it into thread {target.id}: {e!r}")
+        await edit_prompt(prompt, DUPLICATED.format(channel=message.channel.mention))
+
+
+async def send_copy(target, message):
+    """Posts the reply in target as its author, whose name and picture the webhook takes: as close as
+    Discord gets to moving the message itself."""
+    webhook = await webhook_for(target)
+    await webhook.send(
+        message.content, username=message.author.display_name,
+        avatar_url=message.author.display_avatar.url, thread=target,
+        files=await attachment_files(message), allowed_mentions=discord.AllowedMentions.none())
+
+
+async def webhook_for(thread):
+    """The webhook the bot posts copies with in the thread's channel: the one it made before, or a new one.
+    A webhook can post in the channel's threads, and takes the author's name and picture per message."""
+    webhook = _webhooks.get(thread.parent_id)
+    if webhook is not None:
+        return webhook
+    lock = _webhook_locks.setdefault(thread.parent_id, asyncio.Lock())
+    async with lock:
+        # Another move in the same channel may have made it while this one waited
+        webhook = _webhooks.get(thread.parent_id)
+        if webhook is None:
+            webhook = next((w for w in await thread.parent.webhooks() if w.name == WEBHOOK_NAME), None)
+            if webhook is None:
+                webhook = await thread.parent.create_webhook(name=WEBHOOK_NAME, reason=WEBHOOK_REASON)
+            _webhooks[thread.parent_id] = webhook
+    return webhook
+
+
+async def attachment_files(message):
+    """The reply's attachments, to post them again with the copy. One that can't be fetched is left out
+    and printed, rather than keeping the whole reply where it is."""
+    files = []
+    for attachment in message.attachments:
+        try:
+            files.append(await attachment.to_file())
+        except Exception as e:
+            print(f"Couldn't fetch attachment {attachment.filename} of reply {message.id}: {e!r}")
+    return files
+
+
+async def thread_of(guild, message_id):
+    """The thread a message started, if it has one: from the cache, or else from Discord, since archived
+    threads usually aren't cached."""
+    thread = guild.get_channel_or_thread(message_id)
+    if thread is not None:
+        return thread
+    try:
+        return await guild.fetch_channel(message_id)
+    except discord.NotFound:
+        return None
+    except Exception as e:
+        print(f"Couldn't look up thread {message_id}: {e!r}")
+        return None
+
+
+async def unlock(thread):
+    """Lets the thread be written in again, or notes that it's gone with the message it belonged to."""
+    try:
+        await thread.edit(locked=False)
+    except discord.NotFound:
+        pass
+    except Exception as e:
+        print(f"Error unlocking thread {thread.id}, so it stays locked: {e!r}")
+
+
+async def edit_prompt(prompt, content):
+    try:
+        await prompt.edit(content=content, view=None)
+    except Exception as e:
+        print(f"Error updating the auto-threading prompt: {e!r}")
+
+
+class KeepView(discord.ui.View):
+    """The button that keeps the reply in the channel. Only its author can press it, and only until the
+    view times out, after which the reply moves."""
+    def __init__(self, author_id):
+        super().__init__(timeout=OPT_OUT_SECONDS)
+        self.author_id = author_id
+        self.kept = False
+
+    @discord.ui.button(label=KEEP_BUTTON, style=discord.ButtonStyle.secondary)
+    async def keep(self, interaction, button):
+        if interaction.user.id != self.author_id:
+            await interaction.response.send_message(
+                "Only the person who posted the reply can keep it here.", ephemeral=True)
+            return
+        # True before answering, so a click that went through keeps the reply even if the answer fails
+        self.kept = True
+        self.stop()
+        try:
+            await interaction.response.edit_message(content=KEPT, view=None)
+        except Exception as e:
+            print(f"Error confirming a kept reply: {e!r}")
