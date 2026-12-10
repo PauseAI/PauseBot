@@ -237,8 +237,8 @@ def opt_out(monkeypatch):
     return OptOut(monkeypatch)
 
 
-def click(user_id):
-    """An interaction with the opt-out button."""
+def click(user_id, prompt=None):
+    """An interaction with the opt-out button, on the message the prompt sits in."""
     class Response:
         def __init__(self):
             self.edits, self.messages = [], []
@@ -249,7 +249,18 @@ def click(user_id):
         async def send_message(self, content, ephemeral=False):
             self.messages.append((content, ephemeral))
 
-    return types.SimpleNamespace(user=types.SimpleNamespace(id=user_id), response=Response())
+    return types.SimpleNamespace(user=types.SimpleNamespace(id=user_id), response=Response(),
+                                 message=prompt or FakePrompt())
+
+
+class FakePrompt:
+    """The message the button sits on: it shows the confirmation, then goes once it's been read."""
+
+    def __init__(self):
+        self.deleted_after = []  # the delay each delete asked for
+
+    async def delete(self, delay=None):
+        self.deleted_after.append(delay)
 
 
 # ── Moving ──────────────────────────────────────────────────────────────────
@@ -514,8 +525,33 @@ async def test_only_the_author_can_keep_the_reply_here(monkeypatch):
 async def test_the_author_keeping_the_reply_says_so_and_stops_the_view(monkeypatch):
     monkeypatch.setattr(auto_thread, "OPT_OUT_SECONDS", 10)
     view = auto_thread.KeepView(AUTHOR)
-    author = click(AUTHOR)
+    prompt = FakePrompt()
+    author = click(AUTHOR, prompt)
     await view.keep.callback(author)
     assert view.kept is True and view.is_finished()
     assert author.response.edits == [(auto_thread.KEPT, None)]
     assert view.timeout == 10
+
+
+async def test_the_confirmation_goes_after_a_few_seconds(monkeypatch):
+    monkeypatch.setattr(auto_thread, "OPT_OUT_SECONDS", 10)
+    view = auto_thread.KeepView(AUTHOR)
+    prompt = FakePrompt()
+    await view.keep.callback(click(AUTHOR, prompt))
+    # Deleted rather than left in the thread, where it would answer nobody
+    assert prompt.deleted_after == [auto_thread.KEPT_SECONDS]
+
+
+async def test_the_confirmation_still_goes_when_the_answer_fails(monkeypatch):
+    monkeypatch.setattr(auto_thread, "OPT_OUT_SECONDS", 10)
+    view = auto_thread.KeepView(AUTHOR)
+    prompt = FakePrompt()
+    author = click(AUTHOR, prompt)
+
+    async def expired(content=None, view=None):
+        raise http_error()
+
+    author.response.edit_message = expired
+    await view.keep.callback(author)
+    # The click still counts, and the stale prompt is cleared rather than left asking
+    assert view.kept is True and prompt.deleted_after == [auto_thread.KEPT_SECONDS]

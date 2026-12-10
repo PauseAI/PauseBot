@@ -31,6 +31,9 @@ KEEP_BUTTON = "Keep it here"
 PROMPT = ("**Moving your reply into the thread of the message you replied to in {seconds} seconds.** "
           "Press the button to leave it here in {channel} instead.")
 KEPT = "Okay, leaving it here."
+# How long the confirmation above stays before it goes: it answers the reply's author, but anyone else
+# reading the thread later would find it with nothing to say what it was about
+KEPT_SECONDS = 5
 UNABLE = "Sorry, I couldn't move this reply ({reason}), so it stays here."
 DUPLICATED = ("Sorry, I moved this reply but couldn't delete it from {channel}, so it's in both places "
               "now.")
@@ -263,6 +266,15 @@ async def edit_prompt(prompt, content):
         print(f"Error updating the auto-threading prompt: {e!r}")
 
 
+async def clear_confirmation(prompt):
+    """Takes the confirmation down once its author has read it: it answers them, but anyone else coming to
+    the thread later would see it with nothing to say what it was about."""
+    try:
+        await prompt.delete(delay=KEPT_SECONDS)
+    except Exception as e:
+        print(f"Error scheduling the removal of a kept reply's confirmation: {e!r}")
+
+
 class KeepView(discord.ui.View):
     """The button that keeps the reply in the channel. Only its author can press it, and only until the
     view times out, after which the reply moves."""
@@ -284,3 +296,4 @@ class KeepView(discord.ui.View):
             await interaction.response.edit_message(content=KEPT, view=None)
         except Exception as e:
             print(f"Error confirming a kept reply: {e!r}")
+        await clear_confirmation(interaction.message)
