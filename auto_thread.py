@@ -118,22 +118,26 @@ async def move_reply(message, thread):
     except Exception as e:
         print(f"Couldn't lock thread {thread.id}, so its reply stays in the channel: {e!r}")
         return
+    stayed = True
     try:
         view = KeepView(message.author.id)
         prompt = await thread.send(
             PROMPT.format(seconds=OPT_OUT_SECONDS, channel=message.channel.mention), view=view)
         await view.wait()
-        if view.kept:
-            return
-        await move(message, target, prompt)
+        if not view.kept:
+            stayed = not await move(message, target, prompt)
     finally:
-        # Nothing about the lock is saved, so a restart in the middle leaves the thread locked
-        await unlock(thread)
+        # A reply that stayed in the channel gets its thread back. One that moved leaves its thread locked:
+        # it's spent, so nobody should be able to start writing in it, whether Discord took it down with
+        # the message or left it standing. Nothing about the lock is saved, so a restart in the middle
+        # leaves the thread locked too.
+        if stayed:
+            await unlock(thread)
 
 
 async def move(message, target, prompt):
-    """Posts the reply in target, then deletes it. A failure leaves the reply in the channel and says why
-    in prompt, which goes with its thread once the reply moves."""
+    """Posts the reply in target, then deletes it, and returns whether it moved. A failure leaves the
+    reply in the channel and says why in prompt, which goes with its thread once the reply moves."""
     notice = None
     try:
         if target.archived:
@@ -150,14 +154,17 @@ async def move(message, target, prompt):
         # Nothing moved, so nobody should be pinged about it
         await remove_notice(notice)
         await edit_prompt(prompt, UNABLE.format(reason="its thread didn't take the copy"))
-        return
+        return False
     try:
         await message.delete()
     except discord.NotFound:
-        return  # someone deleted it already, along with the thread made for it
+        return True  # gone already, along with the thread made for it
     except Exception as e:
         print(f"Error deleting reply {message.id} after copying it into thread {target.id}: {e!r}")
+        # It's in both places now, so its thread stays open to say so
         await edit_prompt(prompt, DUPLICATED.format(channel=message.channel.mention))
+        return False
+    return True
 
 
 async def notify(target, message):
@@ -254,7 +261,6 @@ async def unlock(thread):
         pass
     except Exception as e:
         print(f"Error unlocking thread {thread.id}, so it stays locked: {e!r}")
-
 
 async def edit_prompt(prompt, content):
     try:

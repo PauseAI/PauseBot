@@ -273,7 +273,8 @@ async def test_a_reply_is_moved_into_the_thread_of_the_message_it_replies_to(opt
     assert copy["content"] == "hello"
     assert copy["thread"] is target_thread
     assert message.deleted == [REPLY]
-    # The prompt and its button came first, and the thread went with the reply, so it isn't unlocked
+    # The prompt and its button came first, then the thread is left locked: the reply has left it, so
+    # nobody should be able to start writing there, whether it stands or went with the message
     assert thread.sent[0].view is opt_out.made[0]
     assert thread.locks == [True]
 
@@ -492,8 +493,8 @@ async def test_a_reply_deleted_meanwhile_is_no_trouble(opt_out):
     message.fail_delete = not_found()
     await auto_thread.handle_new_thread(thread)
     assert target_thread.parent.created[0].sent != []
-    # Still there as far as the fake knows, so it's unlocked and its prompt left as it was
-    assert thread.locks == [True, False]
+    # The reply is gone either way, so its thread stays locked and its prompt is left as it was
+    assert thread.locks == [True]
     assert thread.sent[0].edits == []
 
 
