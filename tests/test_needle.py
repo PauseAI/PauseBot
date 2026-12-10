@@ -11,6 +11,7 @@ CHANNEL = 111  # the channel a thread belongs to
 ELSEWHERE = 222
 AUTHOR = 333
 SOMEONE_ELSE = 444
+OP = 888  # who wrote the message each thread belongs to
 REPLY = 5555
 TARGET = 6666
 
@@ -39,13 +40,18 @@ class FakeAttachment:
 class FakePost:
     """A message the bot posted in a thread."""
 
-    def __init__(self, content, files, view, locked):
+    def __init__(self, content, files, view, locked, allowed_mentions=None):
         self.content, self.files, self.view = content, files, view
         self.locked_when_sent = locked
-        self.edits = []  # (content, view)
+        self.allowed_mentions = allowed_mentions
+        self.edits = []    # (content, view)
+        self.deleted = []  # set when the bot takes it back down
 
     async def edit(self, content=None, view=None):
         self.edits.append((content, view))
+
+    async def delete(self):
+        self.deleted.append(True)
 
 
 class FakeWebhook:
@@ -122,7 +128,7 @@ class FakeThread:
             raise not_found()
         if self.fail_send:
             raise self.fail_send
-        post = FakePost(content, files, view, self.locked)
+        post = FakePost(content, files, view, self.locked, allowed_mentions)
         self.sent.append(post)
         return post
 
@@ -147,7 +153,7 @@ class FakeGuild:
 
 class FakeMessage:
     def __init__(self, message_id=REPLY, channel=CHANNEL, author=AUTHOR, content="hello",
-                 reply_to=TARGET, bot=False, attachments=()):
+                 reply_to=TARGET, bot=False, attachments=(), mentions=(), mentions_op=False):
         self.id = message_id
         self.content = content
         self.author = types.SimpleNamespace(
@@ -157,6 +163,7 @@ class FakeMessage:
         self.reference = (None if reply_to is None
                           else types.SimpleNamespace(message_id=reply_to, channel_id=channel))
         self.attachments = list(attachments)
+        self.mentions = list(mentions) + ([types.SimpleNamespace(id=OP)] if mentions_op else [])
         self.thread = None  # the thread Needle made for it, which goes when it does
         self.deleted = []
         self.fail_delete = None
@@ -178,6 +185,9 @@ def setup(message=None, threads=None, channel=None):
     message.guild = guild
     for thread in guild.cache.values():
         thread.parent, thread.parent_id = channel, channel.id
+        if thread.starter_message is None:
+            thread.starter_message = FakeMessage(message_id=thread.id, author=OP, content="original",
+                                                 reply_to=None)
     thread = FakeThread(REPLY, channel=channel, starter=message)
     message.thread = thread
     guild.cache[thread.id] = thread
@@ -360,8 +370,47 @@ async def test_an_archived_thread_is_looked_up_when_the_cache_hasnt_got_it(opt_o
     assert message.deleted == [REPLY]
 
 
-# ── The webhook ───────────────────────────────────────────────────────────────
+# ── Pinging about the move ────────────────────────────────────────────────────
 
+async def test_the_notice_pings_the_author_just_above_the_copy(opt_out):
+    target_thread = FakeThread(TARGET)
+    message, thread, _ = setup(threads=[target_thread])
+    await needle.handle_new_thread(thread)
+    [notice] = target_thread.sent
+    assert notice.content == needle.MOVE_NOTICE.format(author=f"<@{AUTHOR}>", channel=f"<#{CHANNEL}>")
+    assert [u.id for u in notice.allowed_mentions.users] == [AUTHOR]
+    assert len(target_thread.parent.created[0].sent) == 1  # the copy, right after it
+
+
+async def test_the_notice_pings_the_threads_author_when_the_reply_did(opt_out):
+    target_thread = FakeThread(TARGET)
+    message, thread, _ = setup(FakeMessage(mentions_op=True), threads=[target_thread])
+    await needle.handle_new_thread(thread)
+    [notice] = target_thread.sent
+    assert notice.content == (needle.NEW_REPLY.format(op=f"<@{OP}>") + "\n"
+                              + needle.MOVE_NOTICE.format(author=f"<@{AUTHOR}>", channel=f"<#{CHANNEL}>"))
+    assert [u.id for u in notice.allowed_mentions.users] == [AUTHOR, OP]
+
+
+async def test_the_notice_leaves_the_threads_author_alone_when_the_reply_didnt_ping_them(opt_out):
+    target_thread = FakeThread(TARGET)
+    message, thread, _ = setup(FakeMessage(mentions=[types.SimpleNamespace(id=SOMEONE_ELSE)]),
+                               threads=[target_thread])
+    await needle.handle_new_thread(thread)
+    [notice] = target_thread.sent
+    assert f"<@{OP}>" not in notice.content
+
+
+async def test_the_notice_is_taken_down_when_the_copy_fails(opt_out):
+    target_thread = FakeThread(TARGET)
+    message, thread, _ = setup(threads=[target_thread])
+    thread.parent.create_webhook = refuse
+    await needle.handle_new_thread(thread)
+    [notice] = target_thread.sent
+    assert notice.deleted == [True]
+
+
+# ── The webhook ───────────────────────────────────────────────────────────────
 async def test_the_webhook_is_made_once_for_a_channel(opt_out):
     channel = FakeChannel()
     target_thread = FakeThread(TARGET, channel=channel)

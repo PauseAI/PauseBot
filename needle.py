@@ -33,6 +33,10 @@ KEPT = "Okay, leaving it here."
 UNABLE = "Sorry, I couldn't move this reply ({reason}), so it stays here."
 DUPLICATED = ("Sorry, I moved this reply but couldn't delete it from {channel}, so it's in both places "
               "now.")
+# Pings above the copy: the reply's author, told it moved, and the thread's own author, if the reply pinged
+# them
+NEW_REPLY = "{op} you have a new reply."
+MOVE_NOTICE = "{author} your reply was moved here from {channel}."
 
 # The webhook the bot posts with in each channel it has moved a reply in, by parent channel ID, and a lock
 # per channel so two moves at once don't make two of them
@@ -118,9 +122,11 @@ async def move_reply(message, thread):
 async def move(message, target, prompt):
     """Posts the reply in target, then deletes it. A failure leaves the reply in the channel and says why
     in prompt, which goes with its thread once the reply moves."""
+    notice = None
     try:
         if target.archived:
             await target.edit(archived=False, reason=UNARCHIVE_REASON)  # so it takes the copy
+        notice = await notify(target, message)
         try:
             await send_copy(target, message)
         except discord.NotFound:
@@ -129,6 +135,8 @@ async def move(message, target, prompt):
             await send_copy(target, message)
     except Exception as e:
         print(f"Error copying reply {message.id} into thread {target.id}: {e!r}")
+        # Nothing moved, so nobody should be pinged about it
+        await remove_notice(notice)
         await edit_prompt(prompt, UNABLE.format(reason="its thread didn't take the copy"))
         return
     try:
@@ -138,6 +146,37 @@ async def move(message, target, prompt):
     except Exception as e:
         print(f"Error deleting reply {message.id} after copying it into thread {target.id}: {e!r}")
         await edit_prompt(prompt, DUPLICATED.format(channel=message.channel.mention))
+
+
+async def notify(target, message):
+    """Pings, in target and just above the copy, the member whose reply moved and the thread's own author,
+    whose reply would otherwise go unanswered in their thread. The author only hears of it if the reply
+    pinged them: a reply that didn't stays quiet about it, as it would have in the channel."""
+    users = [message.author]
+    lines = []
+    op = await thread_author(target)
+    # A reply that pinged the message it replies to lists that message's author among its mentions
+    if op is not None and any(u.id == op.id for u in message.mentions):
+        users.append(op)
+        lines.append(NEW_REPLY.format(op=op.mention))
+    lines.append(MOVE_NOTICE.format(author=message.author.mention, channel=message.channel.mention))
+    return await target.send("\n".join(lines), allowed_mentions=discord.AllowedMentions(users=users))
+
+
+async def remove_notice(notice):
+    """Takes a notice back down when the copy it announced didn't happen."""
+    if notice is None:
+        return
+    try:
+        await notice.delete()
+    except Exception as e:
+        print(f"Error deleting a notice for a reply that didn't move: {e!r}")
+
+
+async def thread_author(thread):
+    """The member who wrote the message the thread belongs to, or None if it can't be found."""
+    starter = thread.starter_message or await starter_message(thread)
+    return starter.author if starter is not None else None
 
 
 async def send_copy(target, message):
