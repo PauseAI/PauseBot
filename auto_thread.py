@@ -31,9 +31,6 @@ KEEP_BUTTON = "Keep it here"
 PROMPT = ("**Moving your reply into the thread of the message you replied to in {seconds} seconds.** "
           "Press the button to leave it here in {channel} instead.")
 KEPT = "Okay, leaving it here."
-# How long the confirmation above stays before it goes: it answers the reply's author, but anyone else
-# reading the thread later would find it with nothing to say what it was about
-KEPT_SECONDS = 5
 UNABLE = "Sorry, I couldn't move this reply ({reason}), so it stays here."
 DUPLICATED = ("Sorry, I moved this reply but couldn't delete it from {channel}, so it's in both places "
               "now.")
@@ -266,13 +263,13 @@ async def edit_prompt(prompt, content):
         print(f"Error updating the auto-threading prompt: {e!r}")
 
 
-async def clear_confirmation(prompt):
-    """Takes the confirmation down once its author has read it: it answers them, but anyone else coming to
-    the thread later would see it with nothing to say what it was about."""
+async def clear_prompt(prompt):
+    """Takes an answered prompt down: it asked whether to keep the reply, and that's settled. Only its
+    author was ever meant to see it, and the answer went to them alone."""
     try:
-        await prompt.delete(delay=KEPT_SECONDS)
+        await prompt.delete()
     except Exception as e:
-        print(f"Error scheduling the removal of a kept reply's confirmation: {e!r}")
+        print(f"Error deleting an answered auto-threading prompt: {e!r}")
 
 
 class KeepView(discord.ui.View):
@@ -293,7 +290,8 @@ class KeepView(discord.ui.View):
         self.kept = True
         self.stop()
         try:
-            await interaction.response.edit_message(content=KEPT, view=None)
+            # Ephemeral, so it answers the author and leaves nothing behind for anyone else in the thread
+            await interaction.response.send_message(KEPT, ephemeral=True)
         except Exception as e:
             print(f"Error confirming a kept reply: {e!r}")
-        await clear_confirmation(interaction.message)
+        await clear_prompt(interaction.message)
