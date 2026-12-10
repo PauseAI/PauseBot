@@ -1,19 +1,20 @@
-"""Auto-threading replies: where Needle (needle.gg) gives every message a thread of its own, a reply belongs
+"""Auto-threading replies: in a channel where a bot gives every message a thread of its own, a reply belongs
 in the thread of the message it replies to rather than in a thread of its own.
 
-Nothing is configured and nothing is polled: Needle starting a thread on a message is the event, and a
-thread on a reply is what makes the bot act. The thread it belongs in is the one the message it replies
-to already has, which is what tells the bot a channel auto-threads at all.
+Nothing is configured and nothing is polled: a thread appearing on a message is the event, and a thread on
+a reply is what makes the bot act. The thread it belongs in is the one the message it replies to already
+has, which is what tells the bot that a channel auto-threads at all. That works for any bot that threads
+every message (Needle, https://needle.gg, is one), and needs nothing from it beyond the threads it makes.
 
-Discord has no way to move a message, so the reply is posted in the thread it belongs in and then
-deleted, which takes the thread Needle made for it along with it. A webhook posts the copy under the
-member's own name and picture, so it reads like the message the member wrote.
+Discord has no way to move a message, so the reply is posted in the thread it belongs in and then deleted,
+which takes the thread made for it along with it. A webhook posts the copy under the member's own name and
+picture, so it reads like the message the member wrote.
 
 Before the move, that thread is locked, so nobody starts writing there, and a button gives the reply's
 author OPT_OUT_SECONDS to keep the reply in the channel instead.
 
-A thread's ID is the ID of the message it was started from, so the bot finds a message's thread by
-looking up its ID (see discord.Thread.starter_message).
+A thread's ID is the ID of the message it was started from, so the bot finds a message's thread by looking
+up its ID (see discord.Thread.starter_message).
 """
 import asyncio
 
@@ -68,8 +69,8 @@ async def handle_new_thread_safely(thread):
 async def handle_new_thread(thread):
     """Moves the reply a newly started thread was made from into the thread of the message it replies to,
     after giving its author a moment to keep it in the channel. Most new threads are nothing to do with
-    this: posts in forums, threads a member started, and every message in a channel Needle doesn't thread
-    all leave the bot doing nothing."""
+    this: posts in forums, threads a member started, and every message in a channel that doesn't
+    auto-thread all leave the bot doing nothing."""
     # A forum post is a thread from the start, and its message is in it rather than in the channel
     if thread.parent is None or isinstance(thread.parent, discord.ForumChannel):
         return
@@ -142,7 +143,7 @@ async def move(message, target, prompt):
     try:
         await message.delete()
     except discord.NotFound:
-        return  # someone deleted it already, along with the thread Needle made for it
+        return  # someone deleted it already, along with the thread made for it
     except Exception as e:
         print(f"Error deleting reply {message.id} after copying it into thread {target.id}: {e!r}")
         await edit_prompt(prompt, DUPLICATED.format(channel=message.channel.mention))

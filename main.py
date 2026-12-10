@@ -18,7 +18,7 @@ import members
 import country_finder
 import countries
 import modlog
-import needle
+import auto_thread
 # Load environment variables from .env file
 load_dotenv()
 
@@ -821,11 +821,11 @@ async def on_raw_reaction_add(payload):
 
 @bot.event
 async def on_thread_create(thread):
-    # Needle gives every message a thread in the channels it auto-threads, so the thread a reply gets is
-    # where it's told from; the reply then belongs in the thread of the message it replies to (needle.py)
+    # A channel that gives every message a thread of its own is where a reply's thread comes from, and the
+    # reply then belongs in the thread of the message it replies to (auto_thread.py)
     if thread.guild is None or not is_active_guild(thread.guild.id):
         return
-    task = asyncio.create_task(needle.handle_new_thread_safely(thread))
+    task = asyncio.create_task(auto_thread.handle_new_thread_safely(thread))
     background_tasks.add(task)
     task.add_done_callback(background_tasks.discard)
 
