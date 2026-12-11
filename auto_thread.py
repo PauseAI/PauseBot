@@ -32,8 +32,9 @@ PROMPT = ("**Moving your reply into the thread of the message you replied to in 
           "Press the button to leave it here in {channel} instead.")
 KEPT = "Okay, leaving it here."
 # What the prompt says once the reply has moved and its thread is locked behind it: a button left there
-# would look pressable in a thread nobody can write in
-MOVED = "Moved into the thread of the message you replied to."
+# would look pressable in a thread nobody can write in, and a link takes whoever finds the thread to the
+# reply's new home
+MOVED = "Moved into {thread}."
 UNABLE = "Sorry, I couldn't move this reply ({reason}), so it stays here."
 DUPLICATED = ("Sorry, I moved this reply but couldn't delete it from {channel}, so it's in both places "
               "now.")
@@ -132,9 +133,9 @@ async def move_reply(message, thread):
         else:
             stayed = not await move(message, target, prompt)
             if not stayed:
-                # Its thread stays locked behind it, so the prompt becomes a line saying so rather than
-                # leaving a button that looks pressable in a thread nobody can write in
-                await edit_prompt(prompt, MOVED)
+                # Its thread stays locked behind it, so the prompt becomes a line saying where the reply
+                # went, rather than leaving a button that looks pressable in a thread nobody can write in
+                await edit_prompt(prompt, MOVED.format(thread=target.mention))
     finally:
         # A reply that stayed in the channel gets its thread back. One that moved leaves its thread locked:
         # it's spent, so nobody should be able to start writing in it, whether Discord took it down with

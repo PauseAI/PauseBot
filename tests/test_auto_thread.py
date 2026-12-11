@@ -117,6 +117,10 @@ class FakeThread:
         self.deleted = False  # a thread goes with the message it was started from
         self.fail_send = None
 
+    @property
+    def mention(self):
+        return f"<#{self.id}>"
+
     async def edit(self, locked=None, archived=None, reason=None):
         if self.deleted:
             raise not_found()
@@ -276,11 +280,11 @@ async def test_a_reply_is_moved_into_the_thread_of_the_message_it_replies_to(opt
     [copy] = target_thread.parent.created[0].sent
     assert copy["content"] == "hello"
     assert copy["thread"] is target_thread
-    # The prompt and its button came first, then becomes a line saying the reply moved: its thread is
-    # locked behind it, so a leftover button would look pressable in a thread nobody can write in
+    # The prompt and its button came first, then becomes a line saying where the reply went, with a link to
+    # its new thread: its own thread is locked behind it, so a leftover button would look pressable there
     assert message.deleted == [REPLY]
     assert thread.sent[0].view is opt_out.made[0]
-    assert thread.sent[0].edits == [(auto_thread.MOVED, None)]
+    assert thread.sent[0].edits == [(auto_thread.MOVED.format(thread=f"<#{TARGET}>"), None)]
     assert thread.locks == [True]
 
 
@@ -498,9 +502,9 @@ async def test_a_reply_deleted_meanwhile_is_no_trouble(opt_out):
     message.fail_delete = not_found()
     await auto_thread.handle_new_thread(thread)
     assert target_thread.parent.created[0].sent != []
-    # The reply is gone either way, so its thread stays locked and its prompt says it moved
+    # The reply is gone either way, so its thread stays locked and its prompt says where it went
     assert thread.locks == [True]
-    assert thread.sent[0].edits == [(auto_thread.MOVED, None)]
+    assert thread.sent[0].edits == [(auto_thread.MOVED.format(thread=f"<#{TARGET}>"), None)]
 
 
 async def test_a_reply_that_cant_be_deleted_says_it_is_in_both_places(opt_out):
