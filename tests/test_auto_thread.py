@@ -171,7 +171,6 @@ class FakeMessage:
                           else types.SimpleNamespace(message_id=reply_to, channel_id=channel))
         self.attachments = list(attachments)
         self.mentions = list(mentions) + ([types.SimpleNamespace(id=OP)] if mentions_op else [])
-        self.thread = None  # the thread made for it, which goes when it does
         self.deleted = []
         self.fail_delete = None
 
@@ -179,8 +178,7 @@ class FakeMessage:
         if self.fail_delete:
             raise self.fail_delete
         self.deleted.append(self.id)
-        if self.thread:
-            self.thread.deleted = True
+        # Deleting a message leaves its thread behind, archived in Discord's own time
 
 
 def setup(message=None, threads=None, channel=None):
@@ -196,7 +194,6 @@ def setup(message=None, threads=None, channel=None):
             thread.starter_message = FakeMessage(message_id=thread.id, author=OP, content="original",
                                                  reply_to=None)
     thread = FakeThread(REPLY, channel=channel, starter=message)
-    message.thread = thread
     guild.cache[thread.id] = thread
     return message, thread, guild
 
@@ -281,11 +278,12 @@ async def test_a_reply_is_moved_into_the_thread_of_the_message_it_replies_to(opt
     assert copy["content"] == "hello"
     assert copy["thread"] is target_thread
     # The prompt and its button came first, then becomes a line saying where the reply went, with a link to
-    # its new thread: its own thread is locked behind it, so a leftover button would look pressable there
+    # its new thread, and that thread is closed behind it: locked, and archived so it leaves the thread list
     assert message.deleted == [REPLY]
     assert thread.sent[0].view is opt_out.made[0]
     assert thread.sent[0].edits == [(auto_thread.MOVED.format(thread=f"<#{TARGET}>"), None)]
     assert thread.locks == [True]
+    assert thread.archived is True
 
 
 async def test_the_copy_goes_up_as_the_member_with_their_picture(opt_out):
@@ -502,8 +500,9 @@ async def test_a_reply_deleted_meanwhile_is_no_trouble(opt_out):
     message.fail_delete = not_found()
     await auto_thread.handle_new_thread(thread)
     assert target_thread.parent.created[0].sent != []
-    # The reply is gone either way, so its thread stays locked and its prompt says where it went
+    # The reply is gone either way, so its thread is closed and its prompt says where it went
     assert thread.locks == [True]
+    assert thread.archived is True
     assert thread.sent[0].edits == [(auto_thread.MOVED.format(thread=f"<#{TARGET}>"), None)]
 
 
@@ -519,6 +518,12 @@ async def test_a_thread_deleted_meanwhile_is_no_trouble_to_unlock(opt_out):
     thread = FakeThread(REPLY)
     thread.deleted = True
     await auto_thread.unlock(thread)  # no error, as it went with the reply
+
+
+async def test_a_thread_deleted_meanwhile_is_no_trouble_to_close(opt_out):
+    thread = FakeThread(REPLY)
+    thread.deleted = True
+    await auto_thread.close_thread(thread)  # no error either: there's nothing left to close
 
 
 # ── The opt-out button ──────────────────────────────────────────────────────

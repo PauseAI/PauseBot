@@ -6,9 +6,10 @@ a reply is what makes the bot act. The thread it belongs in is the one the messa
 has, which is what tells the bot that a channel auto-threads at all. That works for any bot that threads
 every message (Needle, https://needle.gg, is one), and needs nothing from it beyond the threads it makes.
 
-Discord has no way to move a message, so the reply is posted in the thread it belongs in and then deleted,
-which takes the thread made for it along with it. A webhook posts the copy under the member's own name and
-picture, so it reads like the message the member wrote.
+Discord has no way to move a message, so the reply is posted in the thread it belongs in and then deleted.
+Deleting a message leaves the thread it started behind, so that thread is closed too: locked, so nobody
+writes in a thread whose message has gone, and archived, so it leaves the channel's thread list. A webhook
+posts the copy under the member's own name and picture, so it reads like the message the member wrote.
 
 Before the move, that thread is locked, so nobody starts writing there, and a button gives the reply's
 author OPT_OUT_SECONDS to keep the reply in the channel instead.
@@ -24,6 +25,7 @@ import discord
 OPT_OUT_SECONDS = 10
 
 LOCK_REASON = "Auto-threading: moving the reply into the thread of the message it replies to"
+CLOSE_REASON = "Auto-threading: the reply moved out of this thread"
 UNARCHIVE_REASON = "Auto-threading: moving a reply into this thread"
 WEBHOOK_REASON = "Auto-threading: posting moved replies as their authors' own messages"
 WEBHOOK_NAME = "PauseBot auto-threading"
@@ -137,12 +139,11 @@ async def move_reply(message, thread):
                 # went, rather than leaving a button that looks pressable in a thread nobody can write in
                 await edit_prompt(prompt, MOVED.format(thread=target.mention))
     finally:
-        # A reply that stayed in the channel gets its thread back. One that moved leaves its thread locked:
-        # it's spent, so nobody should be able to start writing in it, whether Discord took it down with
-        # the message or left it standing. Nothing about the lock is saved, so a restart in the middle
-        # leaves the thread locked too.
-        if stayed:
-            await unlock(thread)
+        # A reply that stayed in the channel gets its thread back. One that moved leaves its thread closed:
+        # locked, so nobody can write in a thread whose message has gone, and archived, so it drops out of
+        # the channel's thread list instead of sitting there empty. Nothing about any of this is saved, so
+        # a restart in the middle leaves the thread locked too.
+        await (unlock if stayed else close_thread)(thread)
 
 
 async def move(message, target, prompt):
@@ -271,6 +272,19 @@ async def unlock(thread):
         pass
     except Exception as e:
         print(f"Error unlocking thread {thread.id}, so it stays locked: {e!r}")
+
+
+async def close_thread(thread):
+    """Closes the thread once its reply has moved out of it: archived, so it falls out of the channel's
+    thread list, and still locked from before the move, so nobody can write in a thread whose message has
+    gone. Should Discord ever take such a thread down with its message, there's nothing left to close,
+    which is no trouble."""
+    try:
+        await thread.edit(archived=True, reason=CLOSE_REASON)
+    except discord.NotFound:
+        pass
+    except Exception as e:
+        print(f"Error closing thread {thread.id} after moving its reply, so it stays locked: {e!r}")
 
 
 async def edit_prompt(prompt, content):
