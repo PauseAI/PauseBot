@@ -38,6 +38,8 @@ KEPT = "Okay, leaving it here."
 # reply's new home
 MOVED = "Moved into {thread}."
 UNABLE = "Sorry, I couldn't move this reply ({reason}), so it stays here."
+# What the prompt says when the reply was deleted, by its author or a moderator, before it could move
+GONE = "This reply was deleted, so there's nothing to move."
 DUPLICATED = ("Sorry, I moved this reply but couldn't delete it from {channel}, so it's in both places "
               "now.")
 # Pings above the copy: the reply's author, told it moved, and the thread's own author, if the reply pinged
@@ -116,8 +118,12 @@ async def move_reply(message, thread):
     target = await thread_of(message.guild, message.reference.message_id)
     if target is None or target.id == thread.id:
         return
-    if thread.locked:
-        # Someone else's lock, such as a moderator's: their call stands, so the reply stays
+    if thread.locked or target.locked:
+        # Someone else's lock, such as a moderator's: their call stands, so the reply stays. A locked
+        # target is also how a reply to a reply that is moving, or has moved, looks: that reply's thread is
+        # locked for the move and closed after it, so this one stays rather than going into a dead thread
+        return
+    if not copyable(message):
         return
     try:
         await thread.edit(locked=True, reason=LOCK_REASON)
@@ -133,8 +139,10 @@ async def move_reply(message, thread):
         if view.kept:
             await clear_prompt(prompt)
         else:
-            stayed = not await move(message, target, prompt)
-            if not stayed:
+            outcome = await move(message, thread, target, prompt)
+            # A reply deleted meanwhile has left the channel too, so its thread is closed all the same
+            stayed = outcome is False
+            if outcome:
                 # Its thread stays locked behind it, so the prompt becomes a line saying where the reply
                 # went, rather than leaving a button that looks pressable in a thread nobody can write in
                 await edit_prompt(prompt, MOVED.format(thread=target.mention))
@@ -146,20 +154,54 @@ async def move_reply(message, thread):
         await (unlock if stayed else close_thread)(thread)
 
 
-async def move(message, target, prompt):
-    """Posts the reply in target, then deletes it, and returns whether it moved. A failure leaves the
-    reply in the channel and says why in prompt, which goes with its thread once the reply moves."""
+async def move(message, thread, target, prompt):
+    """Posts the reply in target, then deletes it, and returns whether it moved: True if it did, False if
+    it stays in the channel, and None if it was deleted meanwhile, so there was nothing to move. A failure
+    leaves the reply in the channel and says why in prompt, which goes with its thread once the reply
+    moves."""
+    # The reply as it is now, after the opt-out: its author or a moderator may have deleted it, and its
+    # author may have edited it
+    try:
+        message = await thread.parent.fetch_message(message.id)
+    except discord.NotFound:
+        await edit_prompt(prompt, GONE)
+        return None
+    except Exception as e:
+        print(f"Couldn't look up reply {message.id} again before moving it: {e!r}")
+        await edit_prompt(prompt, UNABLE.format(reason="I couldn't check it was still there"))
+        return False
+    # The target as it is now too: an archived thread came from Discord rather than the cache, and that copy
+    # doesn't follow a lock put on it since
+    target = await thread_of(message.guild, target.id)
+    if target is None:
+        await edit_prompt(prompt, UNABLE.format(reason="I couldn't find its thread"))
+        return False
+    if target.locked:
+        # Locked while the reply waited, by a moderator or by another move: their call stands, and a locked
+        # thread is never reopened
+        await edit_prompt(prompt, UNABLE.format(reason="its thread is locked"))
+        return False
+    if not copyable(message):
+        await edit_prompt(prompt, UNABLE.format(reason="it has something I can't copy"))
+        return False
+    try:
+        files = await attachment_files(message)
+    except Exception as e:
+        print(f"Couldn't fetch the attachments of reply {message.id}: {e!r}")
+        await edit_prompt(prompt, UNABLE.format(reason="I couldn't fetch its attachments"))
+        return False
     notice = None
+    copy = None
     try:
         if target.archived:
             await target.edit(archived=False, reason=UNARCHIVE_REASON)  # so it takes the copy
         notice = await notify(target, message)
         try:
-            await send_copy(target, message)
+            copy = await send_copy(target, message, files)
         except discord.NotFound:
             # The webhook it was posted with is gone, so another takes its place, and one more try
             _webhooks.pop(target.parent_id, None)
-            await send_copy(target, message)
+            copy = await send_copy(target, message, await attachment_files(message))
     except Exception as e:
         print(f"Error copying reply {message.id} into thread {target.id}: {e!r}")
         # Nothing moved, so nobody should be pinged about it
@@ -169,13 +211,24 @@ async def move(message, target, prompt):
     try:
         await message.delete()
     except discord.NotFound:
-        return True  # gone already, along with the thread made for it
+        # Deleted by its author or a moderator in the moment between the copy and this: what they took down
+        # shouldn't live on as the copy, so it goes too, with the notice that announced it
+        await remove_notice(copy)
+        await remove_notice(notice)
+        await edit_prompt(prompt, GONE)
+        return None
     except Exception as e:
         print(f"Error deleting reply {message.id} after copying it into thread {target.id}: {e!r}")
         # It's in both places now, so its thread stays open to say so
         await edit_prompt(prompt, DUPLICATED.format(channel=message.channel.mention))
         return False
     return True
+
+
+def copyable(message):
+    """Whether a copy can carry everything in the reply. Stickers and polls can't be posted through a
+    webhook, so a reply with either stays put rather than losing them."""
+    return not message.stickers and getattr(message, "poll", None) is None
 
 
 async def notify(target, message):
@@ -194,7 +247,7 @@ async def notify(target, message):
 
 
 async def remove_notice(notice):
-    """Takes a notice back down when the copy it announced didn't happen."""
+    """Takes a notice, or a copy, back down when the move it was part of didn't happen."""
     if notice is None:
         return
     try:
@@ -209,14 +262,14 @@ async def thread_author(thread):
     return starter.author if starter is not None else None
 
 
-async def send_copy(target, message):
+async def send_copy(target, message, files):
     """Posts the reply in target as its author, whose name and picture the webhook takes: as close as
-    Discord gets to moving the message itself."""
+    Discord gets to moving the message itself. Returns the copy, so it can be taken down again."""
     webhook = await webhook_for(target)
-    await webhook.send(
+    return await webhook.send(
         message.content, username=message.author.display_name,
-        avatar_url=message.author.display_avatar.url, thread=target,
-        files=await attachment_files(message), allowed_mentions=discord.AllowedMentions.none())
+        avatar_url=message.author.display_avatar.url, thread=target, files=files, wait=True,
+        allowed_mentions=discord.AllowedMentions.none())
 
 
 async def webhook_for(thread):
@@ -238,15 +291,9 @@ async def webhook_for(thread):
 
 
 async def attachment_files(message):
-    """The reply's attachments, to post them again with the copy. One that can't be fetched is left out
-    and printed, rather than keeping the whole reply where it is."""
-    files = []
-    for attachment in message.attachments:
-        try:
-            files.append(await attachment.to_file())
-        except Exception as e:
-            print(f"Couldn't fetch attachment {attachment.filename} of reply {message.id}: {e!r}")
-    return files
+    """The reply's attachments, to post them again with the copy. One that can't be fetched raises, so
+    the reply stays where it is rather than moving without it."""
+    return [await attachment.to_file() for attachment in message.attachments]
 
 
 async def thread_of(guild, message_id):
