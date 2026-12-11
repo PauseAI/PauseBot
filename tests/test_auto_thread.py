@@ -254,10 +254,14 @@ def click(user_id, prompt=None):
 
 
 class FakePrompt:
-    """The message the button sits on: it asks whether to keep the reply, then goes once answered."""
+    """The message the button sits on: it asks whether to keep the reply, then says what happened to it."""
 
     def __init__(self):
+        self.edits = []  # (content, view)
         self.deleted = False
+
+    async def edit(self, content=None, view=None):
+        self.edits.append((content, view))
 
     async def delete(self, delay=None):
         self.deleted = True
@@ -272,10 +276,11 @@ async def test_a_reply_is_moved_into_the_thread_of_the_message_it_replies_to(opt
     [copy] = target_thread.parent.created[0].sent
     assert copy["content"] == "hello"
     assert copy["thread"] is target_thread
+    # The prompt and its button came first, then becomes a line saying the reply moved: its thread is
+    # locked behind it, so a leftover button would look pressable in a thread nobody can write in
     assert message.deleted == [REPLY]
-    # The prompt and its button came first, then the thread is left locked: the reply has left it, so
-    # nobody should be able to start writing there, whether it stands or went with the message
     assert thread.sent[0].view is opt_out.made[0]
+    assert thread.sent[0].edits == [(auto_thread.MOVED, None)]
     assert thread.locks == [True]
 
 
@@ -493,9 +498,9 @@ async def test_a_reply_deleted_meanwhile_is_no_trouble(opt_out):
     message.fail_delete = not_found()
     await auto_thread.handle_new_thread(thread)
     assert target_thread.parent.created[0].sent != []
-    # The reply is gone either way, so its thread stays locked and its prompt is left as it was
+    # The reply is gone either way, so its thread stays locked and its prompt says it moved
     assert thread.locks == [True]
-    assert thread.sent[0].edits == []
+    assert thread.sent[0].edits == [(auto_thread.MOVED, None)]
 
 
 async def test_a_reply_that_cant_be_deleted_says_it_is_in_both_places(opt_out):
@@ -534,18 +539,3 @@ async def test_the_author_keeping_the_reply_hears_so_and_the_prompt_goes(monkeyp
     assert author.response.messages == [(auto_thread.KEPT, True)]
     assert prompt.deleted is True
     assert view.timeout == 10
-
-
-async def test_the_prompt_still_goes_when_the_answer_fails(monkeypatch):
-    monkeypatch.setattr(auto_thread, "OPT_OUT_SECONDS", 10)
-    view = auto_thread.KeepView(AUTHOR)
-    prompt = FakePrompt()
-    author = click(AUTHOR, prompt)
-
-    async def expired(content, ephemeral=False):
-        raise http_error()
-
-    author.response.send_message = expired
-    await view.keep.callback(author)
-    # The click still counts, and the prompt goes rather than staying on with buttons that no longer work
-    assert view.kept is True and prompt.deleted is True

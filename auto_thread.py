@@ -31,6 +31,9 @@ KEEP_BUTTON = "Keep it here"
 PROMPT = ("**Moving your reply into the thread of the message you replied to in {seconds} seconds.** "
           "Press the button to leave it here in {channel} instead.")
 KEPT = "Okay, leaving it here."
+# What the prompt says once the reply has moved and its thread is locked behind it: a button left there
+# would look pressable in a thread nobody can write in
+MOVED = "Moved into the thread of the message you replied to."
 UNABLE = "Sorry, I couldn't move this reply ({reason}), so it stays here."
 DUPLICATED = ("Sorry, I moved this reply but couldn't delete it from {channel}, so it's in both places "
               "now.")
@@ -124,8 +127,14 @@ async def move_reply(message, thread):
         prompt = await thread.send(
             PROMPT.format(seconds=OPT_OUT_SECONDS, channel=message.channel.mention), view=view)
         await view.wait()
-        if not view.kept:
+        if view.kept:
+            await clear_prompt(prompt)
+        else:
             stayed = not await move(message, target, prompt)
+            if not stayed:
+                # Its thread stays locked behind it, so the prompt becomes a line saying so rather than
+                # leaving a button that looks pressable in a thread nobody can write in
+                await edit_prompt(prompt, MOVED)
     finally:
         # A reply that stayed in the channel gets its thread back. One that moved leaves its thread locked:
         # it's spent, so nobody should be able to start writing in it, whether Discord took it down with
@@ -262,20 +271,12 @@ async def unlock(thread):
     except Exception as e:
         print(f"Error unlocking thread {thread.id}, so it stays locked: {e!r}")
 
+
 async def edit_prompt(prompt, content):
     try:
         await prompt.edit(content=content, view=None)
     except Exception as e:
         print(f"Error updating the auto-threading prompt: {e!r}")
-
-
-async def clear_prompt(prompt):
-    """Takes an answered prompt down: it asked whether to keep the reply, and that's settled. Only its
-    author was ever meant to see it, and the answer went to them alone."""
-    try:
-        await prompt.delete()
-    except Exception as e:
-        print(f"Error deleting an answered auto-threading prompt: {e!r}")
 
 
 class KeepView(discord.ui.View):
@@ -301,3 +302,12 @@ class KeepView(discord.ui.View):
         except Exception as e:
             print(f"Error confirming a kept reply: {e!r}")
         await clear_prompt(interaction.message)
+
+
+async def clear_prompt(prompt):
+    """Takes an answered prompt down: it asked whether to keep the reply, and that's settled. Only its
+    author was ever meant to see it, and the answer went to them alone."""
+    try:
+        await prompt.delete()
+    except Exception as e:
+        print(f"Error deleting an answered auto-threading prompt: {e!r}")
