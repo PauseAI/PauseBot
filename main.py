@@ -18,6 +18,7 @@ import members
 import country_finder
 import countries
 import modlog
+import auto_thread
 # Load environment variables from .env file
 load_dotenv()
 
@@ -817,6 +818,16 @@ async def on_raw_reaction_add(payload):
         joined_user_id = match.group(1)
         print(f"Reaction added to notification for user {joined_user_id}. Updating their record.")
         await db.set_flag(db_pool, "discord_reaction", [int(joined_user_id)])
+
+@bot.event
+async def on_thread_create(thread):
+    # A channel that gives every message a thread of its own is where a reply's thread comes from, and the
+    # reply then belongs in the thread of the message it replies to (auto_thread.py)
+    if thread.guild is None or not is_active_guild(thread.guild.id):
+        return
+    task = asyncio.create_task(auto_thread.handle_new_thread_safely(thread))
+    background_tasks.add(task)
+    task.add_done_callback(background_tasks.discard)
 
 @bot.event
 async def on_message(message):
