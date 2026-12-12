@@ -15,7 +15,7 @@ You need:
 
 - A Render account in PauseAI's workspace, allowed to create Blueprints.
 - Access to the B2 backups and the age identity that decrypts them (see the backup-image README).
-- `psql`, `pg_restore` 18 and `age` on a trusted machine. Dumps hold the 30-day message log, so members' messages: restore from a trusted machine, not a checkout an AI agent can read, and delete the dump and the age identity file afterwards.
+- `psql`, `pg_restore` 18 and `age` on a trusted machine. Dumps hold the 30-day message log, so members' messages: restore from a trusted machine, not a checkout an AI agent can read, and delete the dump and the age identity file afterwards. On Ubuntu with an older PostgreSQL also installed, run `export PATH="/usr/lib/postgresql/18/bin:$PATH"` in the shell you restore from. Don't set `PGCLUSTER=18/main` instead: Ubuntu's `pg_wrapper` then uses the local cluster's port, and the connection to Render times out.
 - For a rehearsal with a running bot (step 4): a dedicated Discord application for rehearsals, never production's. In the Discord developer portal, make it private (turn off **Public Bot**; Discord may ask you to set **Installation > Install Link** to None first) and turn on **Server Members Intent** and **Message Content Intent** (Bot > Privileged Gateway Intents): the bot needs both and exits with `PrivilegedIntentsRequired` without them. Keep it in a private test server with test accounts, or in none: with `DEVELOPER_MODE=true` the bot treats every server except PauseAI's as a test server, so in another real server it would DM people and change roles.
 - For a real failover: the production values from Psono, and Jakub to change the webhook URL in CiviCRM.
 
@@ -32,15 +32,15 @@ The rehearsal proves the standby works: that the Blueprint builds and starts, an
    | `DEVELOPER_MODE` | `true` |
    | everything else | empty |
 
-   With no token, `main.py` prints `Error: DISCORD_TOKEN or DATABASE_URL is not set in the environment.`, exits without opening a port, and Render restarts it until the deploy fails its port or health check. That's expected, and it means the bot creates no tables before the restore.
+   With no token, `main.py` prints `Error: DISCORD_TOKEN or DATABASE_URL is not set in the environment.`, exits without opening a port, and Render restarts it until the deploy fails its port or health check. That's expected, and it means the bot creates no tables before the restore. The Blueprint's page keeps showing this first sync as failed even after step 4 starts the bot.
 
    Once the Blueprint is created, turn off its **Auto Sync** (the Blueprint's page > Settings). With it on, a push to `main` that changes `render.yaml` syncs the Blueprint, which resets the database's allow list (step 2 adds your IP to it) and recreates anything deleted at teardown.
 
 2. **Restore the newest dump.**
-   1. In the Dashboard, open the `pausebot-db` database's page > Networking (or Access Control) and add your own IP to the allow list. Copy the **External Database URL** from Connect and keep it in a variable for the next steps, out of shell history since it holds the password: run `read -rs RENDER_EXTERNAL_URL && export RENDER_EXTERNAL_URL`, paste the URL and press Enter.
+   1. In the Dashboard, open the `pausebot-db` database's page > **Networking > PostgreSQL Inbound IP Rules**, **Add source** with your own IP as `<ip>/32`, and **Save**. Copy the **External Database URL** from Connect and keep it in a variable for the next steps, out of shell history since it holds the password: run `read -rs RENDER_EXTERNAL_URL && export RENDER_EXTERNAL_URL`, paste the URL and press Enter.
    2. Check the URL points at the new `pausebot-db` and nothing else. `psql "$RENDER_EXTERNAL_URL" -c '\conninfo'` prints the host and database, never the password. They should match `pausebot-db`'s page. Then `psql "$RENDER_EXTERNAL_URL" -c '\dt'` should find no tables.
    3. Download the newest PauseBot dump from B2 with `fetch.py`, as in [Restoring](https://github.com/PauseAI/infra/blob/main/backup-image/README.md#restoring), or from the Backblaze web UI (the bucket's `backups/` folder). Note the dump's time from its name (UTC); step 3 checks against it. If it's older than the last 03:00 UTC run, a nightly backup was missed: note it in the rehearsal log and carry on.
-   4. Put the age identity in a file only you can read (`chmod 600`), and decrypt and restore in one pipe, so the plaintext dump never lands on disk. The dump is `pg_dump --format=custom`, and Render's database user isn't Railway's, so the restore leaves out owners and privileges. Set the two file paths to your real ones first:
+   4. Put the age identity in a file only you can read (`chmod 600`). The file must hold just the `AGE-SECRET-KEY-1…` line: Psono shows the entry wrapped in triple backticks, which `age` won't read, so remove them. Then decrypt and restore in one pipe, so the plaintext dump never lands on disk. The dump is `pg_dump --format=custom`, and Render's database user isn't Railway's, so the restore leaves out owners and privileges. Set the two file paths to your real ones first:
 
       ```bash
       set -o pipefail
@@ -76,13 +76,13 @@ The rehearsal proves the standby works: that the Blueprint builds and starts, an
 
    Both should be within about a day before the dump's time (step 2). If older, note it.
 
-   Finally, remove your IP from `pausebot-db`'s allow list (Networking, or Access Control) again. Do this even if the counts failed.
+   Finally, remove your IP from `pausebot-db`'s **PostgreSQL Inbound IP Rules** (Networking) again and **Save**. Do this even if the counts failed.
 
 4. **Start the bot, without production's token.** Choose one:
-   - **With a dev bot (recommended).** Use the token of the dedicated rehearsal application from Before you start, never production's. Set it as `DISCORD_TOKEN` (service > Environment) and pick **Save, rebuild, and deploy**. With `DEVELOPER_MODE=true` the CiviCRM webhook is switched off. This proves the build, the start and the database connection.
+   - **With a dev bot (recommended).** Use the token of the dedicated rehearsal application from Before you start, never production's. Blueprint creation doesn't store a variable left empty, so on the service's **Environment**, **Edit**, **Add variable** `DISCORD_TOKEN` with it, and pick **Save, rebuild, and deploy**. With `DEVELOPER_MODE=true` the CiviCRM webhook is switched off. This proves the build, the start and the database connection.
    - **Without a token.** Skip this step and step 5, and go to step 6. You've proved the build and the restore, not that the bot starts on Render.
 
-5. **Check the logs, then the health page.** The logs should show `Web server started on port 8080`, then `Ready! Logged in as <the dev bot>`, and no database errors or restarts. Check the logs first: the web server starts a moment before the database connection, so `/` can answer once even when the database then fails and the bot exits. Then open the service's `https://pausebot-….onrender.com/`. It should answer `{"status": "ok", "bot_user": "<the dev bot's name>"}`, and still answer a few minutes later.
+5. **Check the logs, then the health page.** The logs should show `discord.client: logging in using static token`, then `discord.gateway: Shard ID None has connected to Gateway`, and no database errors or restarts. (The bot's own `Web server started` and `Ready!` lines may not appear while it runs: Python holds them in its output buffer.) Check the logs first: the web server starts a moment before the database connection, so `/` can answer once even when the database then fails and the bot exits. Then open the service's `https://pausebot-….onrender.com/`. It should answer `{"status": "ok", "bot_user": "<the dev bot's name>"}`, and still answer a few minutes later.
 
 6. **Tear down.** The workspace holds other live services, so delete exactly these and nothing else. In the Dashboard:
    1. Disconnect or delete the Blueprint first (its Settings), so nothing recreates its resources.
@@ -113,7 +113,7 @@ Only when Railway is down, or PauseBot on Railway can't run, and it isn't coming
    - Confirm it's down: the bot shows as offline in the PauseAI server's member list, Railway's `PauseBot` service is stopped, crashed or unreachable, and its health page doesn't answer. If Railway might come back on its own, don't rely on this: use the next option.
    - Or, safer, **reset the token**: Discord developer portal > PauseBot's application > Bot > Reset Token. The old token stops working, so the Railway bot can't log in again even if Railway recovers. Save the new token in Psono straight away, replacing the old one. Don't put it in Railway's `DISCORD_TOKEN`: Railway redeploys a service when its variables change, so the Railway bot would log in next to the Render one. Railway gets the new token only when moving back (below).
 
-4. **Set the token and start.** Set `DISCORD_TOKEN` on the `pausebot` service (Environment) and pick **Save, rebuild, and deploy**.
+4. **Set the token and start.** On the `pausebot` service's **Environment**, **Edit**, **Add variable** `DISCORD_TOKEN` (left empty at step 1, so not stored), and pick **Save, rebuild, and deploy**.
 
 5. **Check the logs, then the health page**, as in the rehearsal's step 5. `https://pausebot-….onrender.com/` should answer `{"status": "ok", "bot_user": "PauseBot#…"}`. In Discord, the bot should be online, and a slash command such as `/country` should answer.
 
