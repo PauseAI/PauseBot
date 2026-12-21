@@ -126,7 +126,7 @@ The bot, Postgres and the backup are all in EU West (Amsterdam). The bot and Pos
 
 **Backup** (service `pausebot-backup`, the daily database dump):
 
-- **Source**: the image `ghcr.io/pauseai/backup-image:1.0.0`, pinned (no auto-updates), not this repo. `Dockerfile.backup`, `jobs/backup.py` and the [Database backups](#database-backups) setup steps are the older build-from-repo path, which a separate change removes; the live service doesn't use them.
+- **Source**: the image `ghcr.io/pauseai/backup-image:1.0.0`, pinned (no auto-updates), not this repo. See [Database backups](#database-backups).
 - **Start command**: none, so the image's default runs.
 - **Cron schedule**: `0 3 * * *`, daily at 03:00 UTC.
 - **Restart policy**: Never, so a failed run shows as failed instead of retrying. Teardown is off.
