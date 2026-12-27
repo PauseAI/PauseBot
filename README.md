@@ -30,7 +30,7 @@ The bot can already send in the other- channels. To pin, it needs **Pin Messages
 
 ## Prerequisites
 
-- Python 3.8+
+- Python 3.13+
 - A Discord Bot Token
 - A PostgreSQL database
 - A CiviCRM API key for the bot's account (optional; without it, members aren't linked to CiviCRM)
@@ -87,6 +87,15 @@ Run the bot directly via Python:
 python main.py
 ```
 
+Or in a container, as production does, with Docker or Podman:
+
+```bash
+docker build -t pausebot .
+docker run --rm --env-file .env -p 8080:8080 pausebot
+```
+
+`--env-file` passes values exactly as written, so don't put quotes around them. Use a development bot's token, never production's: two bots on one token both answer every event.
+
 ## Running the Tests
 
 The tests need a Postgres database whose name ends in `_test`; they drop and recreate its tables.
@@ -111,8 +120,8 @@ The bot, Postgres and the backup are all in EU West (Amsterdam). The bot and Pos
 **Bot** (service `PauseBot`, the `main.py` process):
 
 - **Source**: this repo, GitHub `PauseAI/PauseBot`, deployed from `main`. No watch paths.
-- **Build**: Railpack 0.43 (the default builder). There's no Dockerfile for the bot. Python 3.13.18, Railpack's default 3.13; the repo doesn't pin it, but it needs 3.13 or later because `audioop-lts` only installs there. Install step: `python -m venv /app/.venv`, then `pip install -r requirements.txt`. No custom build command.
-- **Start command**: `python main.py`, chosen by Railpack (no Custom Start Command).
+- **Build**: the `Dockerfile` at the repo root, which Railway uses automatically when there is one (its build log says "Using detected Dockerfile!"). It pins Python to an exact patch release; it needs 3.13 or later because `audioop-lts` only installs there. `.dockerignore` lists the few files that go into the image, so a new kind of file the bot reads at runtime has to be added there. No secrets or build arguments: the settings are all variables at runtime.
+- **Start command**: `python main.py`, the Dockerfile's `CMD` (no Custom Start Command). It runs as the container's main process, as a non-root user, and logs out of Discord on the SIGTERM a redeploy sends. Railway allows 0 seconds for that by default before it kills the process.
 - **Networking**: `aiohttp` on `0.0.0.0:$PORT`, serving `GET /` (status), `POST /webhook/add_role` and `GET /stats/discord`. A public Railway domain, routed to port 8080; private `pausebot.railway.internal`. No static outbound IPs.
 - **Healthcheck**: none set. `GET /` answers 200 once the web server is up, which is after the bot's token is accepted but before it has connected to Discord's gateway or the database, and it doesn't check the database, so it isn't a good readiness check.
 - **Restart policy**: On Failure, up to 10 retries.
