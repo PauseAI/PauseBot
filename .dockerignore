@@ -1,0 +1,6 @@
+# Nothing goes into the image but what's listed here, so no local settings, dumps or backups can
+*
+!requirements.txt
+!schema.sql
+!*.py
+!jobs/*.py

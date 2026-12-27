@@ -7,6 +7,8 @@ import csv
 import hmac
 import io
 import re
+import signal
+import sys
 from discord.ext import commands, tasks
 from dotenv import load_dotenv
 from aiohttp import web
@@ -1143,12 +1145,20 @@ async def prune_log_channel(now=None):
             print(f"Error forgetting log channel post {post['post_id']}: {e}")
     return removed
 
-if __name__ == "__main__":
+def run():
+    """Runs the bot until it's told to stop: Ctrl+C, or SIGTERM from the platform on a redeploy."""
     if not DISCORD_TOKEN or not DATABASE_URL:
-        print("Error: DISCORD_TOKEN or DATABASE_URL is not set in the environment.")
-    else:
-        if not ONBOARDING_PIPELINE_CHANNEL_ID:
-            print("Warning: ONBOARDING_PIPELINE_CHANNEL_ID is not set. The bot will not send messages in Discord.")
-        if not CIVICRM_URL or not CIVICRM_API_KEY:
-            print("Warning: CIVICRM_URL or CIVICRM_API_KEY is not set. The bot will not link members to CiviCRM.")
-        bot.run(DISCORD_TOKEN)
+        sys.exit("Error: DISCORD_TOKEN or DATABASE_URL is not set in the environment.")
+    if not ONBOARDING_PIPELINE_CHANNEL_ID:
+        print("Warning: ONBOARDING_PIPELINE_CHANNEL_ID is not set. The bot will not send messages in Discord.")
+    if not CIVICRM_URL or not CIVICRM_API_KEY:
+        print("Warning: CIVICRM_URL or CIVICRM_API_KEY is not set. The bot will not link members to CiviCRM.")
+    # As a container's main process (PID 1), Python ignores SIGTERM unless it has a handler. Passing it
+    # on as Ctrl+C makes discord.py log out before the process exits. Ctrl+C's own handler is set too,
+    # since a process can be started with it ignored.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
+    bot.run(DISCORD_TOKEN)
+
+if __name__ == "__main__":
+    run()

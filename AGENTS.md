@@ -18,6 +18,10 @@ Off-site backups don't run from this repo. The Railway service `pausebot-backup`
 
 Dumps include the message log, so they hold members' messages: restore only on a trusted machine, never in a checkout an agent can read.
 
+## Build
+
+The `Dockerfile` at the repo root builds the bot everywhere: Railway detects it, and the Render standby (`render.yaml`) uses it. `.dockerignore` is an allowlist, so a new kind of file the bot reads at runtime must be added to it. Never put a secret in the image or a build argument. The bot must stay the container's main process (`CMD` in exec form, no shell) to get SIGTERM.
+
 ## Railway
 
 Service settings live only in the Railway dashboard, set by hand (Railway's Config as Code is deprecated); the README's Railway services section records them. Infrastructure as code is deferred to PauseAI/infra's plans.

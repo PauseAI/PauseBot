@@ -22,14 +22,13 @@
 services:
   - type: web
     name: pausebot
-    runtime: python
+    # Built from the Dockerfile in the Blueprint's own repo (PauseAI/PauseBot) and branch (main),
+    # like Railway. It also sets the Python version and the start command.
+    runtime: docker
     region: frankfurt
     plan: starter
     # One instance only: two would both answer Discord events and run the daily jobs.
     numInstances: 1
-    # The Blueprint's own repo (PauseAI/PauseBot) and branch (main), like Railway.
-    buildCommand: pip install -r requirements.txt
-    startCommand: python main.py
     # GET / answers {status, bot_user} once the web server is up. The web server only
     # starts after the bot has logged in to Discord, so with no DISCORD_TOKEN the
     # process exits and the deploy shows as failed. That's expected in a rehearsal.
@@ -43,10 +42,6 @@ services:
       mountPath: /var/data
       sizeGB: 1
     envVars:
-      # Railway's Python (3.13); Render's default is 3.14. Must be a full version.
-      # If Render hasn't got this patch release, use the newest 3.13 it lists.
-      - key: PYTHON_VERSION
-        value: "3.13.18"
       - key: PORT
         value: "8080"
       - key: DATABASE_URL
